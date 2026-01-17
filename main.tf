@@ -1,3 +1,11 @@
+# Enable the Cloud Resource Manager API
+resource "google_project_service" "cloudresourcemanager" {
+  project = var.project_id
+  service = "cloudresourcemanager.googleapis.com"
+
+  disable_on_destroy = false # Keep the API enabled even after destroying the resources
+}
+
 # https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_network
 
 # Create VPC
@@ -113,10 +121,9 @@ resource "google_compute_router_nat" "nat" {
 }
 
 # Create GKE cluster
-
 resource "google_container_cluster" "gke_cluster" {
-  project  = var.project_id
-  name     = var.cluster_name
+  project = var.project_id
+  name    = var.cluster_name
   # Use a specific zone instead of region to reduce resource requirements
   location = "${var.region}-a"
 
@@ -131,46 +138,46 @@ resource "google_container_cluster" "gke_cluster" {
     cluster_secondary_range_name  = "pods"
     services_secondary_range_name = "services"
   }
-  
+
   # Reduce resource usage
   default_max_pods_per_node = 32
-  
+
   # Use standard storage class
   addons_config {
     gce_persistent_disk_csi_driver_config {
       enabled = true
     }
   }
-  
+
   # Disable cluster autoscaling
   cluster_autoscaling {
     enabled = false
   }
-  
+
   # Explicitly set disk type for system disk
   node_config {
     disk_type = "pd-standard"
   }
 }
 
-
+// Node pool
 resource "google_container_node_pool" "gke_node_pool" {
-  name           = var.node_pool_name
-  project        = google_container_cluster.gke_cluster.project
-  cluster        = google_container_cluster.gke_cluster.name
-  location       = google_container_cluster.gke_cluster.location
-  version        = google_container_cluster.gke_cluster.min_master_version
+  name     = var.node_pool_name
+  project  = google_container_cluster.gke_cluster.project
+  cluster  = google_container_cluster.gke_cluster.name
+  location = google_container_cluster.gke_cluster.location
+  version  = google_container_cluster.gke_cluster.min_master_version
   # Remove node_locations since we're using a zonal cluster
-  
+
   # Minimal node count
   node_count = 1
 
   node_config {
     image_type   = "COS_CONTAINERD"
-    disk_size_gb = 20  # Increased from 10GB to 20GB to meet minimum image size requirements
-    disk_type    = "pd-standard"  # Explicitly use standard persistent disks
-    machine_type = "e2-small"     # Use smaller machine type to reduce resource usage
-    
+    disk_size_gb = 20            # Increased from 10GB to 20GB to meet minimum image size requirements
+    disk_type    = "pd-standard" # Explicitly use standard persistent disks
+    machine_type = "e2-small"    # Use smaller machine type to reduce resource usage
+
     # Minimal OAuth scopes
     oauth_scopes = [
       "https://www.googleapis.com/auth/logging.write",
@@ -190,6 +197,35 @@ resource "google_container_node_pool" "gke_node_pool" {
     auto_repair  = true
   }
 
+}
+
+
+// Argo CD
+resource "helm_release" "argocd" {
+  name             = "argocd"
+  repository       = "oci://ghcr.io/argoproj/argo-helm"
+  chart            = "argo-cd"
+  namespace        = "argocd"
+  create_namespace = true
+  version          = "9.0.3"
+
+  values = [
+    <<-EOT
+    global:
+      securityContext:
+        runAsNonRoot: true
+    server:
+      serviceAccount:
+        create: true
+        annotations:
+          iam.gke.io/gcp-service-account: terraform-sa@${var.project_id}.iam.gserviceaccount.com
+    EOT
+  ]
+
+  depends_on = [
+    google_container_node_pool.gke_node_pool,
+    kubernetes_cluster_role_binding_v1.gke_admin
+  ]
 }
 
 

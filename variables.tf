@@ -68,3 +68,4 @@ variable "node_pool_max_count" {
   description = "Node pool max count"
   type        = number
 }
+

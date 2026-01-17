@@ -13,3 +13,4 @@ node_pool_name         = "gke-node-pool"
 node_pool_min_count    = 1
 node_pool_max_count    = 2
 
+
